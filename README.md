@@ -28,7 +28,7 @@ sudo xbps-install -S git
 Clone the repository and enter its directory:
 
 ```sh
-git clone https://github.com/Dxnnif/void_script.git
+git clone https://github.com/Dxnnif/Void-Setup
 cd void_script
 ```
 
