@@ -1,31 +1,66 @@
 #!/bin/bash
+set -Eeuo pipefail
 
-#XFCE + dependences ---
-sudo xbps-install -S
-sudo xbps-install -y xfce4 xfce4-plugins dbus elogind polkit lightdm lightdm-gtk3-greeter
+sudo -v
 
-#complete pipewire!
-sudo xbps-install -y pipewire wireplumber alsa-pipewire libjack-pipewire libspa-bluetooth pulseaudio-utils pavucontrol
+sudo xbps-install -S -y \
+	xfce4 xfce4-plugins dbus elogind polkit lightdm lightdm-gtk3-greeter \
+	pipewire wireplumber alsa-pipewire libjack-pipewire libspa-bluetooth \
+	pulseaudio-utils pavucontrol
 
-#configuration for pipewire ---
-sudo mkdir -p /etc/pipewire/pipewire.conf.d
+link_config() {
+	local source="$1"
+	local target="$2"
 
-sudo ln -sf /usr/share/examples/wireplumber/10-wireplumber.conf \
-/etc/pipewire/pipewire.conf.d/
+	if [[ ! -f "$source" ]]; then
+		printf 'Required configuration file not found: %s\n' "$source" >&2
+		return 1
+	fi
 
-sudo ln -sf /usr/share/examples/pipewire/20-pipewire-pulse.conf \
-/etc/pipewire/pipewire.conf.d/
+	sudo ln -sfn "$source" "$target"
+}
 
-#alsa integration ---
-sudo mkdir -p /etc/alsa/conf.d
+enable_service() {
+	local service="$1"
+	local source="/etc/sv/$service"
+	local target="/var/service/$service"
 
-sudo ln -sf /usr/share/alsa/alsa.conf.d/50-pipewire.conf \
-/etc/alsa/conf.d/
+	if [[ ! -d "$source" ]]; then
+		printf 'Required runit service not found: %s\n' "$source" >&2
+		return 1
+	fi
 
-sudo ln -sf /usr/share/alsa/alsa.conf.d/99-pipewire-default.conf \
-/etc/alsa/conf.d/
+	if [[ -L "$target" ]]; then
+		if [[ "$(readlink -f "$target")" == "$(readlink -f "$source")" ]]; then
+			printf '%s is already enabled.\n' "$service"
+			return 0
+		fi
+		printf 'Service link exists but points elsewhere: %s\n' "$target" >&2
+		return 1
+	fi
 
-#enable system services ---
-sudo ln -s /etc/sv/dbus /var/service/
-sudo ln -s /etc/sv/elogind /var/service/
-sudo ln -s /etc/sv/lightdm /var/service/
+	if [[ -e "$target" ]]; then
+		printf 'Service path already exists and is not a symlink: %s\n' "$target" >&2
+		return 1
+	fi
+
+	sudo ln -s "$source" "$target"
+}
+
+sudo mkdir -p /etc/pipewire/pipewire.conf.d /etc/alsa/conf.d /var/service
+
+link_config /usr/share/examples/wireplumber/10-wireplumber.conf \
+	/etc/pipewire/pipewire.conf.d/10-wireplumber.conf
+link_config /usr/share/examples/pipewire/20-pipewire-pulse.conf \
+	/etc/pipewire/pipewire.conf.d/20-pipewire-pulse.conf
+link_config /usr/share/alsa/alsa.conf.d/50-pipewire.conf \
+	/etc/alsa/conf.d/50-pipewire.conf
+link_config /usr/share/alsa/alsa.conf.d/99-pipewire-default.conf \
+	/etc/alsa/conf.d/99-pipewire-default.conf
+
+enable_service dbus
+enable_service elogind
+printf 'Enabling LightDM; runit starts it immediately and restarts it if it exits.\n'
+enable_service lightdm
+
+printf 'Setup complete. Reboot with: sudo reboot\n'
