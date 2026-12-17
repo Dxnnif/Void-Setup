@@ -1,10 +1,10 @@
-# Void Linux Desktop Setup
+# Void Linux i3 Setup
 
-A simple setup script for installing and configuring an XFCE desktop on Void Linux.
+A simple setup script for installing and configuring an i3 desktop on Void Linux.
 
 ## What It Installs
 
-The script installs XFCE, LightDM, and PipeWire with WirePlumber and ALSA support. It also creates the configuration links needed for PipeWire and enables the D-Bus, elogind, and LightDM services.
+The script installs Xorg, i3, and PipeWire with WirePlumber and ALSA support. It enables the D-Bus and elogind services and creates the configuration links needed for PipeWire. It does not install or enable a display manager; i3 is started from a console with `startx`. If a LightDM service link is already enabled, the script removes that link to stop runit from restarting LightDM, but it does not uninstall the LightDM package.
 
 ## Requirements
 
@@ -37,8 +37,16 @@ chmod +x install.sh
 ./install.sh
 ```
 
-When the script has finished, reboot the system to start using the new desktop setup:
+When the script has finished, reboot the system:
 
 ```sh
 sudo reboot
 ```
+
+After rebooting, log in at the text console with your regular user account and start i3:
+
+```sh
+startx
+```
+
+The script creates `~/.xinitrc` to start i3. If you already have that file, it is left unchanged; add `exec dbus-run-session -- i3` to it if you want `startx` to launch i3.

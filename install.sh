@@ -4,7 +4,7 @@ set -Eeuo pipefail
 sudo -v
 
 sudo xbps-install -S -y \
-	xfce4 xfce4-plugins dbus elogind polkit lightdm lightdm-gtk3-greeter \
+	xorg xinit i3 i3status i3lock dmenu xterm dbus elogind \
 	pipewire wireplumber alsa-pipewire libjack-pipewire libspa-bluetooth \
 	pulseaudio-utils pavucontrol
 
@@ -47,6 +47,16 @@ enable_service() {
 	sudo ln -s "$source" "$target"
 }
 
+disable_lightdm() {
+	local source="/etc/sv/lightdm"
+	local target="/var/service/lightdm"
+
+	if [[ -L "$target" && "$(readlink -f "$target")" == "$(readlink -f "$source")" ]]; then
+		sudo rm "$target"
+		printf 'Disabled LightDM service to prevent runit from restarting it.\n'
+	fi
+}
+
 sudo mkdir -p /etc/pipewire/pipewire.conf.d /etc/alsa/conf.d /var/service
 
 link_config /usr/share/examples/wireplumber/10-wireplumber.conf \
@@ -60,7 +70,15 @@ link_config /usr/share/alsa/alsa.conf.d/99-pipewire-default.conf \
 
 enable_service dbus
 enable_service elogind
-printf 'Enabling LightDM; runit starts it immediately and restarts it if it exits.\n'
-enable_service lightdm
 
-printf 'Setup complete. Reboot with: sudo reboot\n'
+disable_lightdm
+
+xinitrc="$HOME/.xinitrc"
+if [[ -e "$xinitrc" || -L "$xinitrc" ]]; then
+	printf 'Existing %s was left unchanged. Add "exec dbus-run-session -- i3" to start i3 with startx.\n' "$xinitrc"
+else
+	printf '%s\n' 'exec dbus-run-session -- i3' > "$xinitrc"
+	printf 'Created %s for starting i3 with startx.\n' "$xinitrc"
+fi
+
+printf 'Setup complete. Reboot, log in at the console, then run: startx\n'
