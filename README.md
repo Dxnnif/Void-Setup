@@ -29,7 +29,7 @@ Clone the repository and enter its directory:
 
 ```sh
 git clone https://github.com/Dxnnif/Void-Setup
-cd void_script
+cd Void-Setup
 ```
 
 Make the script executable and run it:
