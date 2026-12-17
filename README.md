@@ -1,10 +1,12 @@
-# Void Linux i3 Setup
+# Void Linux dwm Setup
 
-A simple setup script for installing and configuring an i3 desktop on Void Linux.
+A simple setup script for installing and configuring the dwm desktop on Void Linux.
 
 ## What It Installs
 
-The script installs Xorg, i3, and PipeWire with WirePlumber and ALSA support. It enables the D-Bus and elogind services and creates the configuration links needed for PipeWire. It does not install or enable a display manager; i3 is started from a console with `startx`. If a LightDM service link is already enabled, the script removes that link to stop runit from restarting LightDM, but it does not uninstall the LightDM package.
+The script installs Xorg, dwm, dmenu, st, and the packages needed to build and run a graphical session. For audio, it installs PipeWire, WirePlumber, PipeWire-Pulse, ALSA compatibility files, ALSA tools, and PulseAudio utilities. It enables D-Bus and elogind and starts the user audio services inside the `startx` session.
+
+The script does not install or enable a display manager. It disables an existing LightDM service link to prevent runit from restarting LightDM, but it does not uninstall the LightDM package.
 
 ## Requirements
 
@@ -43,10 +45,28 @@ When the script has finished, reboot the system:
 sudo reboot
 ```
 
-After rebooting, log in at the text console with your regular user account and start i3:
+After rebooting, log in at the text console with your regular user account and start dwm:
 
 ```sh
 startx
 ```
 
-The script creates `~/.xinitrc` to start i3. If you already have that file, it is left unchanged; add `exec dbus-run-session -- i3` to it if you want `startx` to launch i3.
+The script creates `~/.xinitrc` with this audio and desktop startup command:
+
+```sh
+exec dbus-run-session -- sh -c 'pipewire >/dev/null 2>&1 & pipewire-pulse >/dev/null 2>&1 & wireplumber >/dev/null 2>&1 & exec dwm'
+```
+
+If `~/.xinitrc` already exists, the script does not overwrite it. Add the command above manually.
+
+## Audio
+
+PipeWire and WirePlumber start as your normal user, not as system services. You can check their status and available audio tools with:
+
+```sh
+pactl info
+alsamixer
+pavucontrol
+```
+
+If the audio device is muted or redirected, open `alsamixer` or `pavucontrol` after `startx` has launched dwm.
