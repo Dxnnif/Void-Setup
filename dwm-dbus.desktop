@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=dwm (D-Bus session)
+Comment=Dynamic window manager with a D-Bus session
+Exec=dbus-run-session -- dwm
+TryExec=dwm
+Type=XSession

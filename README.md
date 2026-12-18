@@ -10,14 +10,24 @@ The script installs these packages:
 - `dwm`, `dmenu`, and `st` for the desktop environment
 - `dbus` and `elogind` for graphical-session services
 - `sddm` for a graphical login screen
-- `firefox` as the default web browser
+- `firefox` and `xdg-utils` to set Firefox as the current user's default browser
 
-It enables the D-Bus and SDDM runit services. It also enables elogind unless
-an elogind process is already running; in that case, it leaves the existing
-process alone to avoid starting a duplicate, and relies on D-Bus activation
-when elogind is needed. If LightDM is already enabled as a runit service, the
-script disables its service link to avoid conflicting display managers; it
-does not uninstall the LightDM package.
+It enables the system D-Bus service and waits for it to be available before
+enabling SDDM. There is no conflict between these services: Void's SDDM
+service checks that system D-Bus is running and requests elogind through it.
+The installer removes a standard elogind runit link left by an earlier
+version, then asks D-Bus to start elogind. This avoids a second, competing
+elogind instance while keeping session management available.
+
+The script installs a **dwm (D-Bus session)** entry for SDDM. Choose this
+session at login so dwm and its applications have their own session bus.
+
+If LightDM is already enabled as a runit service, the script disables its
+service link to avoid conflicting display managers; it does not uninstall the
+LightDM package.
+
+Firefox becomes the default browser for the user who runs the script. Other
+user accounts are not changed.
 
 The script does not configure audio. Audio drivers and related packages are
 not yet available in the script because of technical issues that have not
@@ -61,5 +71,6 @@ sudo reboot
 ```
 
 After rebooting, SDDM displays the graphical login screen. Log in with your
-regular user account and select **dwm** as the session if it is not already
-selected. Firefox is installed and can be launched from a terminal or dmenu.
+regular user account and select **dwm (D-Bus session)**. Firefox is installed
+and can be launched from a terminal or dmenu; it is configured as the default
+browser for the user who ran the installer.
