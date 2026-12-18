@@ -1,12 +1,24 @@
 # Void Linux dwm Setup
 
-A simple setup script for installing and configuring the dwm desktop on Void Linux.
+A setup script for installing a dwm desktop environment on Void Linux.
 
-## What It Installs
+## What the Script Does
 
-The script installs Xorg, dwm, dmenu, st, and the packages needed to build and run a graphical session. For audio, it installs PipeWire, WirePlumber, PipeWire-Pulse, ALSA compatibility files, ALSA tools, and PulseAudio utilities. It enables D-Bus and elogind and starts the user audio services inside the `startx` session.
+The script installs these packages:
 
-The script does not install or enable a display manager. It disables an existing LightDM service link to prevent runit from restarting LightDM, but it does not uninstall the LightDM package.
+- `xorg` for the graphical display server
+- `dwm`, `dmenu`, and `st` for the desktop environment
+- `dbus` and `elogind` for graphical-session services
+- `sddm` for a graphical login screen
+- `firefox` as the default web browser
+
+It enables the D-Bus, elogind, and SDDM runit services. If LightDM is already
+enabled as a runit service, the script disables its service link to avoid
+conflicting display managers; it does not uninstall the LightDM package.
+
+The script does not configure audio. Audio drivers and related packages are
+not yet available in the script because of technical issues that have not
+been resolved.
 
 ## Requirements
 
@@ -45,28 +57,6 @@ When the script has finished, reboot the system:
 sudo reboot
 ```
 
-After rebooting, log in at the text console with your regular user account and start dwm:
-
-```sh
-startx
-```
-
-The script creates `~/.xinitrc` with this audio and desktop startup command:
-
-```sh
-exec dbus-run-session -- sh -c 'pipewire >/dev/null 2>&1 & pipewire-pulse >/dev/null 2>&1 & wireplumber >/dev/null 2>&1 & exec dwm'
-```
-
-If `~/.xinitrc` already exists, the script does not overwrite it. Add the command above manually.
-
-## Audio
-
-PipeWire and WirePlumber start as your normal user, not as system services. You can check their status and available audio tools with:
-
-```sh
-pactl info
-alsamixer
-pavucontrol
-```
-
-If the audio device is muted or redirected, open `alsamixer` or `pavucontrol` after `startx` has launched dwm.
+After rebooting, SDDM displays the graphical login screen. Log in with your
+regular user account and select **dwm** as the session if it is not already
+selected. Firefox is installed and can be launched from a terminal or dmenu.
