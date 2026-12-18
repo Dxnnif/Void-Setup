@@ -1,20 +1,23 @@
 #!/bin/bash
 set -Eeuo pipefail
 
-# Installs a dwm desktop on Void Linux with SDDM for graphical login.
+# Installs Mango Wayland, greetd/tuigreet, and Firefox on Void Linux.
 # Audio packages and audio configuration are intentionally not included.
-#
-# Packages installed: Xorg, dwm, dmenu, st, D-Bus, elogind, SDDM, Firefox,
-# and xdg-utils.
-# Services enabled: D-Bus and SDDM. SDDM starts elogind through D-Bus.
+
+if [[ "$EUID" -eq 0 ]]; then
+	printf 'Run this installer as a regular user, not as root.\n' >&2
+	exit 1
+fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 sudo -v
 
-printf 'Installing the graphical environment, SDDM, and Firefox...\n'
+printf 'Installing Mango, greetd, tuigreet, and Firefox...\n'
 sudo xbps-install -S -y \
-	xorg dwm dmenu st dbus elogind sddm firefox xdg-utils
+	mangowc xorg-server-xwayland \
+	greetd tuigreet dbus elogind \
+	firefox xdg-utils
 
 printf 'Setting Firefox as the default browser for this user...\n'
 for mime_type in \
@@ -76,26 +79,49 @@ disable_service_link() {
 	fi
 }
 
-printf 'Enabling the system services required for graphical login...\n'
+# Preserve an existing greetd config once, and do not overwrite later edits.
+install_greetd_config() {
+	local source="$script_dir/greetd-config.toml"
+	local target="/etc/greetd/config.toml"
+	local backup="${target}.void-setup.bak"
+
+	if [[ -L "$target" || ( -e "$target" && ! -f "$target" ) ]]; then
+		printf 'Refusing to replace non-regular greetd config path: %s\n' "$target" >&2
+		return 1
+	fi
+
+	if [[ -f "$target" ]] && ! cmp -s "$source" "$target"; then
+		if [[ -e "$backup" || -L "$backup" ]]; then
+			printf 'Existing greetd config differs and backup already exists: %s\n' "$target" >&2
+			return 1
+		fi
+		sudo cp -a "$target" "$backup"
+		printf 'Backed up the previous greetd config to %s.\n' "$backup"
+	fi
+
+	sudo install -Dm644 "$source" "$target"
+}
+
+printf 'Configuring greetd and system services...\n'
+install_greetd_config
 sudo mkdir -p /var/service
 enable_service dbus
 if ! sudo sv check dbus >/dev/null; then
-	printf 'D-Bus did not start successfully; SDDM was not enabled.\n' >&2
+	printf 'D-Bus did not start successfully; greetd was not enabled.\n' >&2
 	exit 1
 fi
 
-# Install a dwm session with its own D-Bus session bus.
-sudo install -Dm644 "$script_dir/dwm-dbus.desktop" \
-	/usr/share/xsessions/dwm-dbus.desktop
+# greetd uses VT 1; stop services that would compete for that terminal.
+disable_service_link sddm
+disable_service_link lightdm
+disable_service_link agetty-tty1
 
-# Void's SDDM service requests elogind through the system D-Bus. Remove the
-# old standalone elogind link, then let D-Bus own its activation.
+# Keep elogind available through D-Bus without a duplicate runit instance.
 disable_service_link elogind
 sudo dbus-send --system --print-reply --dest=org.freedesktop.DBus \
 	/org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName \
 	string:org.freedesktop.login1 uint32:0 >/dev/null
 
-disable_service_link lightdm
-enable_service sddm
+enable_service greetd
 
-printf 'Setup complete. Reboot to start SDDM, then select dwm (D-Bus session).\n'
+printf 'Setup complete. Reboot to log in with tuigreet and start Mango.\n'
