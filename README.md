@@ -12,9 +12,12 @@ The script installs these packages:
 - `sddm` for a graphical login screen
 - `firefox` as the default web browser
 
-It enables the D-Bus, elogind, and SDDM runit services. If LightDM is already
-enabled as a runit service, the script disables its service link to avoid
-conflicting display managers; it does not uninstall the LightDM package.
+It enables the D-Bus and SDDM runit services. It also enables elogind unless
+an elogind process is already running; in that case, it leaves the existing
+process alone to avoid starting a duplicate, and relies on D-Bus activation
+when elogind is needed. If LightDM is already enabled as a runit service, the
+script disables its service link to avoid conflicting display managers; it
+does not uninstall the LightDM package.
 
 The script does not configure audio. Audio drivers and related packages are
 not yet available in the script because of technical issues that have not
