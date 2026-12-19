@@ -54,6 +54,11 @@ chmod +x install.sh
 ./install.sh
 ```
 
+Install the default terminal and launcher in Mango WM (I don't still applied this in script):
+```sh
+sudo xbps-install -S foot rofi
+```
+
 Reboot when the installer completes:
 
 ```sh
@@ -63,3 +68,12 @@ sudo reboot
 After reboot, LightDM displays the graphical login screen. Choose Mango from
 the available sessions. Firefox is set as the default browser for the user
 who ran the installer; other user accounts are not changed.
+
+Start the terminal with: Alt + return
+and open a app with the application lancher: Alt + backspace 
+
+‼️Important note for this project: 
+
+This project was created almost entirely using AI; it generated the code, which I then reviewed. With each new commit, I performed a fresh installation of the Void Linux operating system on a separate machine and tested everything to ensure it was working as expected.
+
+The goal of this project was to solve a recurring problem I faced: having to set up a graphical environment every time I installed Void Linux. This is not a professional-grade solution—it was simply a way to address a personal need, and I decided to make it available to others who might find themselves in the same situation.
