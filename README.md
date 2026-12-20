@@ -59,7 +59,9 @@ In order:
 5. **Sets Firefox as the default browser** for the current user only.
 6. **Enables the services.** Enables the system D-Bus and waits until it is
    running and its socket exists (aborting if not), then enables `polkitd`
-   (only a warning if that fails), then enables greetd.
+   (only a warning if that fails), then enables greetd **without starting
+   it**: the login screen starts by itself on the next boot.
+7. **Tells you to reboot.**
 
 The script does not update, stop, disable or uninstall existing services or
 packages.
@@ -164,6 +166,7 @@ also starts with a text label, so nothing depends on color alone:
 | Green | `[OK]` | The step worked |
 | Yellow | `Note:` / `Warning:` | Read this: something needs your attention, but the script keeps going |
 | Red | `Error:` | Something failed and the script stopped |
+| Violet | (a command) | A command for you to type, such as `sudo reboot` |
 
 Colors are turned off automatically when the output is not a terminal (for
 example, when redirected to a file). To turn them off yourself, run
@@ -171,26 +174,37 @@ example, when redirected to a file). To turn them off yourself, run
 
 ### What to expect at the end
 
-The script prints a summary and then starts a 5-second countdown before
-enabling greetd. Once enabled, runit starts greetd within seconds and the
-login screen takes over the display. Press `Ctrl+C` during the countdown if
-you want to stay in the terminal.
+The script does **not** start the graphical login by itself. Logging in right
+after D-Bus and greetd were enabled fails (MangoWM closes with a "couldn't
+create a backend" error), and it works after a restart, so the installer
+leaves greetd stopped until then. The last lines of the output ask you to
+reboot:
 
-- If the summary says D-Bus was **enabled for the first time**, reboot once
-  afterwards (`sudo reboot`). The Void handbook notes that this change may
-  require a reboot.
-- If it says D-Bus was **already enabled**, no reboot is needed.
+```sh
+sudo reboot
+```
+
+After the reboot, the login screen appears on its own. Type your username
+and password, and MangoWM starts.
 
 Firefox is set as the default browser only for the user who ran the installer.
 
 Re-running the script is safe: services that are already enabled are left
-alone, and the greetd configuration is only rewritten if it differs.
+alone, and the greetd configuration is only rewritten if it differs. If
+everything was already set up, the script says that no reboot is needed.
 
 ## Troubleshooting
 
+**MangoWM closes right after login with "couldn't create a backend".**
+Reboot first. This error appears when you log in before restarting the
+system after the installer ran, and it goes away after a reboot.
+
 **The login screen does not work, or you are locked out.**
-greetd does not tolerate bad configurations well. Switch to another console
-with `Ctrl+Alt+F2`, log in, and disable it:
+greetd does not tolerate bad configurations well. Switching to another
+console with `Ctrl+Alt+F2` does not always work. A way that does not depend
+on it: at the login screen, press `F2` (tuigreet lets you change the command
+that runs after login), type `bash` as the command and log in. You get a
+normal shell inside the greetd session. There, disable greetd:
 
 ```sh
 sudo rm /var/service/greetd

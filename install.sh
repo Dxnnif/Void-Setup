@@ -23,7 +23,9 @@
 #      need and which the "dbus" runit service does NOT provide.
 #   5. Sets Firefox as the default browser for the current user.
 #   6. Enables the runit services: D-Bus first (and verifies it is running),
-#      then polkitd, then greetd.
+#      then polkitd, then greetd. greetd is enabled but NOT started: it
+#      starts by itself on the next boot (see enable_greetd() for why).
+#   7. Tells you to reboot.
 #
 # Naming note: the project is called MangoWM (formerly MangoWC), but the
 # package in the Void repositories is still named "mangowc".
@@ -34,7 +36,8 @@
 #
 # Output colors: blue "==>" = a step is starting, green [OK] = it worked,
 # yellow = warning or something you should read, red = error (the script
-# stops). The text labels are always printed, so nothing depends on color.
+# stops), violet = a command for you to type. The text labels are always
+# printed, so nothing depends on color.
 # Colors are disabled automatically when the output is not a terminal, and
 # you can turn them off yourself with: NO_COLOR=1 ./install.sh
 
@@ -73,6 +76,9 @@ ok()   { printf '%s\n' "$(paint "$COLOR_OUT" '1;32' "[OK] $*")"; }      # green:
 note() { printf '%s\n' "$(paint "$COLOR_OUT" '1;33' "Note: $*")"; }     # yellow: please read this
 warn() { printf '%s\n' "$(paint "$COLOR_ERR" '1;33' "Warning: $*")" >&2; }   # yellow: something is off, continuing
 die()  { printf '%s\n' "$(paint "$COLOR_ERR" '1;31' "Error: $*")" >&2; exit 1; }  # red: fatal, stops the script
+
+blue()   { printf '%s\n' "$(paint "$COLOR_OUT" '1;34' "$*")"; }   # blue text, no label (used around commands)
+violet() { printf '%s\n' "$(paint "$COLOR_OUT" '1;35' "$*")"; }   # violet text: a command for the user to type
 
 # Called by the ERR trap for failures that no message above explains.
 on_error() {
@@ -132,6 +138,9 @@ SERVICE_LINK_CREATED=0
 
 # Set by resolve_mango_command(): the command that starts MangoWM.
 MANGO_EXEC=""
+
+# Set by enable_greetd(): 1 if this run created the greetd service link.
+GREETD_LINK_CREATED=0
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -389,47 +398,71 @@ enable_polkit() {
 	enable_service polkitd || warn "could not enable polkitd; polkit-based authorization will not work until it is enabled."
 }
 
-# Enables greetd. Once linked, runit starts it within seconds and the login
-# screen takes over the display, so the summary is printed BEFORE this step
-# and a short countdown gives the user a chance to read it.
+# Enables greetd WITHOUT starting it now. Logging in right after the system
+# D-Bus and greetd were enabled fails (MangoWM aborts with "couldn't create a
+# backend"); after a reboot it works. The Void handbook also notes that
+# enabling D-Bus may need a reboot. So the service is linked (it starts at the
+# next boot) but kept stopped until then.
+#
+# How: runsv only looks for a file named "down" when it starts supervising a
+# service. We create it before linking, wait until the supervisor is up, and
+# remove it again. The service stays stopped for this boot, and because the
+# file is gone, it starts normally at the next one.
+# Sets GREETD_LINK_CREATED (1 if this run created the link).
 enable_greetd() {
-	local second
+	local down_file="$SV_SOURCE_DIR/greetd/down"
 
 	# Another display manager is enabled: leave greetd alone. The reason is
-	# explained in print_summary(), which runs before this function.
+	# explained in print_summary(), which runs after this function.
 	if [[ -n "$OTHER_DM_ENABLED" ]]; then
 		return 0
 	fi
 
-	if [[ ! -e "$SV_ENABLED_DIR/greetd" ]]; then
-		note "greetd will start in a few seconds and take over this screen. Press Ctrl+C within 5 seconds to cancel."
-		for second in 5 4 3 2 1; do
-			printf '%s ' "$second"
-			sleep 1
-		done
-		printf '\n'
+	if [[ ! -d "$SV_SOURCE_DIR/greetd" ]]; then
+		die "the greetd runit service was not found in $SV_SOURCE_DIR; check the greetd package."
 	fi
 
-	enable_service greetd || die "could not enable the greetd service; see the message above."
+	# Already linked (for example, on a re-run): nothing to hold back.
+	if [[ -e "$SV_ENABLED_DIR/greetd" ]]; then
+		enable_service greetd || die "could not enable the greetd service; see the message above."
+		return 0
+	fi
+
+	step "Enabling greetd (it will start at the next boot)..."
+	sudo touch "$down_file"
+
+	if ! enable_service greetd; then
+		sudo rm -f "$down_file"
+		die "could not enable the greetd service; see the message above."
+	fi
+	GREETD_LINK_CREATED=1
+
+	# Remove the "down" file again whatever happens next: a leftover would
+	# stop greetd from ever starting at boot. If runit never picked the service
+	# up, undo the link too: without "down", a late pickup would start greetd
+	# right now, which is exactly what we are avoiding.
+	if ! wait_for_supervisor greetd; then
+		sudo rm -f "$SV_ENABLED_DIR/greetd" "$down_file"
+		die "runit did not pick up the greetd service within 15 seconds; nothing was left enabled. Run the installer again."
+	fi
+	sudo rm -f "$down_file"
+	ok "greetd is enabled and stays stopped until you reboot."
 }
 
 print_summary() {
 	info ""
 	ok "Setup complete."
-	if [[ "$DBUS_LINK_CREATED" -eq 1 ]]; then
-		note "D-Bus was enabled for the first time. The Void handbook notes this may require a reboot, so reboot once after the setup finishes."
-	else
-		info "D-Bus was already enabled; no reboot is needed."
-	fi
 
 	if [[ -n "$OTHER_DM_ENABLED" ]]; then
 		warn "another display manager is already enabled ($OTHER_DM_ENABLED), so greetd was NOT enabled."
 		info "To switch: sudo rm $SV_ENABLED_DIR/$OTHER_DM_ENABLED, then run this installer again."
+	elif [[ "$GREETD_LINK_CREATED" -eq 1 || "$DBUS_LINK_CREATED" -eq 1 ]]; then
+		note "The graphical login is not started now on purpose: it only works reliably after a restart."
+		blue "Reboot your system to finish the setup:"
+		violet "  sudo reboot"
+		blue "After the reboot, type your username and password at the login screen: MangoWM starts automatically, with a D-Bus session bus."
 	else
-		info "At the login screen, type your username and password: MangoWM starts"
-		info "automatically, with a D-Bus session bus."
-		info "If the login screen misbehaves, press Ctrl+Alt+F2, log in there and run:"
-		info "  sudo rm $SV_ENABLED_DIR/greetd"
+		info "Everything was already set up; no reboot is needed."
 	fi
 	info ""
 }
@@ -449,8 +482,8 @@ main() {
 
 	enable_dbus
 	enable_polkit
-	print_summary
 	enable_greetd
+	print_summary
 }
 
 main "$@"
