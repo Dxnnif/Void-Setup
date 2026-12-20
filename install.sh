@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# install.sh - MangoWM (Wayland) + LightDM + Firefox installer for Void Linux
+# install.sh - MangoWM (Wayland) + greetd/tuigreet + Firefox installer for Void Linux
 #
 # IMPORTANT: update your system BEFORE running this script:
 #
@@ -15,11 +15,15 @@
 #   2. Installs the required packages, plus a list of optional extras.
 #      Optional packages that do not exist in the repositories are skipped
 #      with a warning instead of aborting the whole install.
-#   3. Confirms that the MangoWM package really ships a Wayland session file,
-#      otherwise LightDM would have nothing to show.
-#   4. Sets Firefox as the default browser for the current user.
-#   5. Enables the runit services: D-Bus first (and verifies it is running),
-#      then LightDM.
+#   3. Reads how the MangoWM package starts its session (the Exec= line of
+#      its Wayland session file).
+#   4. Writes /etc/greetd/config.toml so the tuigreet login screen starts
+#      MangoWM wrapped in dbus-run-session. That wrapper is what gives the
+#      session its own D-Bus *session bus*, which Flatpak and desktop apps
+#      need and which the "dbus" runit service does NOT provide.
+#   5. Sets Firefox as the default browser for the current user.
+#   6. Enables the runit services: D-Bus first (and verifies it is running),
+#      then polkitd, then greetd.
 #
 # Naming note: the project is called MangoWM (formerly MangoWC), but the
 # package in the Void repositories is still named "mangowc".
@@ -27,12 +31,58 @@
 # Not included on purpose: audio packages and audio configuration.
 #
 # Usage: ./install.sh   (as a regular user with sudo access, NOT as root)
+#
+# Output colors: blue "==>" = a step is starting, green [OK] = it worked,
+# yellow = warning or something you should read, red = error (the script
+# stops). The text labels are always printed, so nothing depends on color.
+# Colors are disabled automatically when the output is not a terminal, and
+# you can turn them off yourself with: NO_COLOR=1 ./install.sh
 
 set -Eeuo pipefail
 
+# ---------------------------------------------------------------------------
+# Output (colors and message helpers)
+# ---------------------------------------------------------------------------
+
+# Colors are used only when the stream is a terminal, TERM is not "dumb" and
+# the NO_COLOR variable (https://no-color.org) is not set. This is decided once
+# here, because "-t" would give the wrong answer inside $(...) later on.
+# stdout and stderr are checked separately (messages may be redirected).
+COLOR_OUT=0
+COLOR_ERR=0
+if [[ -z "${NO_COLOR:-}" && "${TERM:-dumb}" != "dumb" ]]; then
+	if [[ -t 1 ]]; then COLOR_OUT=1; fi
+	if [[ -t 2 ]]; then COLOR_ERR=1; fi
+fi
+
+# paint ENABLED ANSI_CODE TEXT...  ->  prints TEXT, colored if ENABLED is 1.
+paint() {
+	local enabled="$1" code="$2"
+	shift 2
+
+	if [[ "$enabled" -eq 1 ]]; then
+		printf '\033[%sm%s\033[0m' "$code" "$*"
+	else
+		printf '%s' "$*"
+	fi
+}
+
+info() { printf '%s\n' "$*"; }                                          # plain text
+step() { printf '%s\n' "$(paint "$COLOR_OUT" '1;34' "==> $*")"; }       # blue:   a step is starting
+ok()   { printf '%s\n' "$(paint "$COLOR_OUT" '1;32' "[OK] $*")"; }      # green:  it worked
+note() { printf '%s\n' "$(paint "$COLOR_OUT" '1;33' "Note: $*")"; }     # yellow: please read this
+warn() { printf '%s\n' "$(paint "$COLOR_ERR" '1;33' "Warning: $*")" >&2; }   # yellow: something is off, continuing
+die()  { printf '%s\n' "$(paint "$COLOR_ERR" '1;31' "Error: $*")" >&2; exit 1; }  # red: fatal, stops the script
+
+# Called by the ERR trap for failures that no message above explains.
+on_error() {
+	printf '\n' >&2
+	printf '%s\n' "$(paint "$COLOR_ERR" '1;31' "Error: install.sh failed at line $1 (exit code $2).")" >&2
+}
+
 # With "set -E" this trap also fires inside functions, so a failure always
 # reports the line that caused it.
-trap 'printf "\nError: install.sh failed at line %s (exit code %s).\n" "$LINENO" "$?" >&2' ERR
+trap 'on_error "$LINENO" "$?"' ERR
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -46,11 +96,11 @@ readonly SV_ENABLED_DIR="/var/service"
 # Required: the installer aborts if any of these is missing from the repos.
 readonly CORE_PACKAGES=(
 	mangowc                  # MangoWM Wayland compositor (package keeps the old name; ships the session file)
-	xorg                     # X server needed by LightDM's greeter
 	xorg-server-xwayland     # lets X11 apps run inside MangoWM
-	lightdm                  # display manager
-	lightdm-gtk-greeter      # login screen used by LightDM
+	greetd                   # login manager daemon (also provides its runit service)
+	tuigreet                 # text-mode login screen (greeter) for greetd
 	dbus                     # system message bus
+	polkit                   # privilege authorization daemon (its polkitd service is enabled below)
 	elogind                  # login/seat/session management
 	firefox                  # web browser
 	xdg-utils                # provides xdg-mime, used below
@@ -60,27 +110,32 @@ readonly CORE_PACKAGES=(
 # name does not exist in your repositories it is skipped with a warning.
 readonly EXTRA_PACKAGES=(
 	foot                     # terminal emulator
-	rofi                   # application launcher
-	polkit                   # privilege-escalation framework for desktop apps
+	fuzzel                   # application launcher
 	mesa-dri                 # OpenGL/Vulkan drivers needed by the compositor
 	xdg-desktop-portal       # portal framework (file dialogs, screen sharing)
 	xdg-desktop-portal-gtk   # portal backend: file chooser and friends
 	xdg-desktop-portal-wlr   # portal backend: screen capture on wlroots
 )
 
-# Display managers that would fight LightDM for the screen if already enabled.
-readonly OTHER_DISPLAY_MANAGERS=(gdm sddm lxdm greetd slim ly xdm)
+# Display managers that would fight greetd for the screen if already enabled.
+readonly OTHER_DISPLAY_MANAGERS=(gdm sddm lxdm lightdm slim ly xdm)
+
+# greetd settings. VT 7 is used because Void normally runs agetty on VT 1-6
+# (check with: ls /var/service | grep agetty), so greetd does not compete
+# with a text login for the same console.
+readonly GREETD_CONFIG="/etc/greetd/config.toml"
+readonly GREETD_VT=7
+readonly GREETER_USER="_greeter"      # account created by the greetd package
 
 # Set by enable_service(): 1 if it created a new link, 0 otherwise.
 SERVICE_LINK_CREATED=0
 
+# Set by resolve_mango_command(): the command that starts MangoWM.
+MANGO_EXEC=""
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-info() { printf '%s\n' "$*"; }
-warn() { printf 'Warning: %s\n' "$*" >&2; }
-die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # Returns 0 if the package exists in the synced xbps repositories.
 package_exists() {
@@ -104,7 +159,7 @@ enable_service() {
 
 	if [[ -L "$target" ]]; then
 		if [[ "$(readlink -f "$target")" == "$(readlink -f "$src")" ]]; then
-			info "$service is already enabled."
+			ok "$service is already enabled."
 			return 0
 		fi
 		warn "service link exists but points elsewhere: $target"
@@ -118,7 +173,7 @@ enable_service() {
 
 	sudo ln -s "$src" "$target"
 	SERVICE_LINK_CREATED=1
-	info "Enabled $service."
+	ok "Enabled $service."
 }
 
 # runsvdir only rescans /var/service every ~5 seconds, so right after
@@ -131,6 +186,20 @@ wait_for_supervisor() {
 
 	until sudo test -p "$SV_ENABLED_DIR/$service/supervise/ok"; do
 		if (( ++tries > 30 )); then
+			return 1
+		fi
+		sleep 0.5
+	done
+}
+
+# "sv check" only says that runit considers the service up. Also wait for the
+# system bus socket itself, which is what programs actually connect to.
+# Returns non-zero after ~10 seconds without the socket.
+wait_for_dbus_socket() {
+	local tries=0
+
+	until [[ -S /run/dbus/system_bus_socket ]]; do
+		if (( ++tries > 20 )); then
 			return 1
 		fi
 		sleep 0.5
@@ -154,8 +223,8 @@ preflight_checks() {
 }
 
 # Sets OTHER_DM_ENABLED to the name of an already-enabled display manager,
-# or leaves it empty if there is none. Read by print_summary() and
-# enable_lightdm().
+# or leaves it empty if there is none. Read by print_summary(),
+# configure_greetd() and enable_greetd().
 detect_other_display_manager() {
 	OTHER_DM_ENABLED=""
 	local dm
@@ -189,19 +258,81 @@ install_packages() {
 		fi
 	done
 
-	info "Installing MangoWM, LightDM, Firefox and extras..."
+	step "Installing MangoWM, greetd, tuigreet, Firefox and extras..."
 	sudo xbps-install -y "${CORE_PACKAGES[@]}" "${extras[@]}"
 }
 
-# The README promises that MangoWM appears in LightDM. That only works if the
-# mangowc package installs a .desktop file under wayland-sessions.
-verify_mango_session() {
-	local files
-	files="$(xbps-query -f mangowc || true)"
+# Finds the Wayland session file shipped by the mangowc package and reads its
+# Exec= line, so we start MangoWM exactly the way the package intends instead
+# of guessing the binary name. Sets MANGO_EXEC.
+resolve_mango_command() {
+	local files session_file
 
-	if ! grep -q '/wayland-sessions/.*\.desktop' <<<"$files"; then
-		die "mangowc did not install a Wayland session file, so LightDM would not list MangoWM. Check the package contents with: xbps-query -f mangowc"
+	files="$(xbps-query -f mangowc || true)"
+	session_file="$(grep -m1 -o '/[^ ]*/wayland-sessions/[^ ]*\.desktop' <<<"$files" || true)"
+
+	if [[ -z "$session_file" || ! -r "$session_file" ]]; then
+		die "mangowc did not install a readable Wayland session file, so the MangoWM start command is unknown. Check the package contents with: xbps-query -f mangowc"
 	fi
+
+	MANGO_EXEC="$(awk -F= '/^Exec=/ { sub(/^Exec=/, ""); print; exit }' "$session_file")"
+
+	if [[ -z "$MANGO_EXEC" ]]; then
+		die "no Exec= line found in $session_file"
+	fi
+
+	# The command is embedded inside quotes in the greetd TOML file, so refuse
+	# anything that could break the quoting (or contains desktop-file field codes).
+	case "$MANGO_EXEC" in
+		*\"*|*\'*|*\\*|*%*)
+			die "unsupported characters in the Exec= line of $session_file: $MANGO_EXEC"
+			;;
+	esac
+
+	ok "MangoWM start command: $MANGO_EXEC"
+}
+
+# Writes the greetd configuration:
+#   - tuigreet is the greeter (login screen);
+#   - after a successful login, MangoWM is started through dbus-run-session,
+#     which creates the D-Bus session bus for that login;
+#   - the greeter runs on VT $GREETD_VT as the unprivileged $GREETER_USER.
+# The original file is kept once as config.toml.orig. Re-running is safe: if
+# the file is already up to date, nothing is touched.
+configure_greetd() {
+	local tmp
+
+	# If another display manager owns the screen, leave /etc/greetd alone.
+	if [[ -n "$OTHER_DM_ENABLED" ]]; then
+		return 0
+	fi
+
+	tmp="$(mktemp)"
+	cat >"$tmp" <<EOF
+# Generated by Void-Setup install.sh. Edit freely: the installer only
+# rewrites this file when its content differs from what it generates.
+# The original configuration is saved as config.toml.orig.
+
+[terminal]
+vt = $GREETD_VT
+
+[default_session]
+command = "tuigreet --cmd 'dbus-run-session $MANGO_EXEC'"
+user = "$GREETER_USER"
+EOF
+
+	if cmp -s "$tmp" "$GREETD_CONFIG"; then
+		ok "greetd is already configured."
+	else
+		step "Writing $GREETD_CONFIG..."
+		# Keep the very first (package-provided) config, never overwrite it.
+		if [[ -f "$GREETD_CONFIG" && ! -e "$GREETD_CONFIG.orig" ]]; then
+			sudo cp "$GREETD_CONFIG" "$GREETD_CONFIG.orig"
+		fi
+		sudo install -m 644 "$tmp" "$GREETD_CONFIG"
+	fi
+
+	rm -f "$tmp"
 }
 
 set_default_browser() {
@@ -212,7 +343,7 @@ set_default_browser() {
 		return 0
 	fi
 
-	info "Setting Firefox as the default browser for this user..."
+	step "Setting Firefox as the default browser for this user..."
 	for mime_type in \
 		application/xhtml+xml \
 		text/html \
@@ -222,42 +353,56 @@ set_default_browser() {
 	done
 }
 
-# Enables D-Bus and confirms it is actually running. LightDM and elogind
-# depend on it, so we refuse to continue if it does not come up.
+# Enables the SYSTEM D-Bus and confirms it is actually running. greetd and
+# elogind depend on it, so we refuse to continue if it does not come up.
+# Note: this is only the system bus. The per-login session bus (needed by
+# Flatpak and desktop apps) is created by dbus-run-session in the greetd
+# command, see configure_greetd().
 # Sets DBUS_LINK_CREATED (1 if this run enabled it for the first time).
 enable_dbus() {
-	info "Enabling the system D-Bus service..."
+	step "Enabling the system D-Bus service..."
 	sudo mkdir -p "$SV_ENABLED_DIR"
 	# "|| die" keeps the generic ERR trap quiet: enable_service already printed
 	# the specific reason, so one clear stop message is enough.
 	enable_service dbus || die "could not enable the dbus service; see the message above."
 	DBUS_LINK_CREATED="$SERVICE_LINK_CREATED"
 
-	info "Waiting for D-Bus to start..."
+	step "Waiting for the system D-Bus to start..."
 	if ! wait_for_supervisor dbus; then
-		die "runit did not pick up the dbus service within 15 seconds; LightDM was not enabled."
+		die "runit did not pick up the dbus service within 15 seconds; greetd was not enabled."
 	fi
 	if ! sudo sv -w 10 up dbus || ! sudo sv check dbus >/dev/null; then
-		die "D-Bus did not start successfully; LightDM was not enabled."
+		die "D-Bus did not start successfully; greetd was not enabled."
 	fi
-	info "D-Bus is running."
+	if ! wait_for_dbus_socket; then
+		die "dbus is marked as running but /run/dbus/system_bus_socket does not exist; greetd was not enabled. Inspect it with: sudo sv status dbus"
+	fi
+	ok "System D-Bus is running."
 }
 
-# Enables LightDM. Once linked, runit starts it within seconds and the
-# graphical login takes over the screen, so the summary is printed BEFORE
-# this step and a short countdown gives the user a chance to read it.
-enable_lightdm() {
+# Enables the polkit daemon (polkitd). Desktop apps and Flatpak ask it whether
+# an action is allowed. It talks over the system D-Bus, so it runs after
+# enable_dbus(). A failure here only warns: the desktop still works, just
+# without polkit-based authorization.
+enable_polkit() {
+	step "Enabling the polkit service..."
+	enable_service polkitd || warn "could not enable polkitd; polkit-based authorization will not work until it is enabled."
+}
+
+# Enables greetd. Once linked, runit starts it within seconds and the login
+# screen takes over the display, so the summary is printed BEFORE this step
+# and a short countdown gives the user a chance to read it.
+enable_greetd() {
 	local second
 
-	# Another display manager is enabled: leave LightDM alone. The reason is
+	# Another display manager is enabled: leave greetd alone. The reason is
 	# explained in print_summary(), which runs before this function.
 	if [[ -n "$OTHER_DM_ENABLED" ]]; then
 		return 0
 	fi
 
-	if [[ ! -e "$SV_ENABLED_DIR/lightdm" ]]; then
-		info "LightDM will start in a few seconds and take over this screen."
-		info "Press Ctrl+C within 5 seconds to cancel."
+	if [[ ! -e "$SV_ENABLED_DIR/greetd" ]]; then
+		note "greetd will start in a few seconds and take over this screen. Press Ctrl+C within 5 seconds to cancel."
 		for second in 5 4 3 2 1; do
 			printf '%s ' "$second"
 			sleep 1
@@ -265,24 +410,26 @@ enable_lightdm() {
 		printf '\n'
 	fi
 
-	enable_service lightdm || die "could not enable the lightdm service; see the message above."
+	enable_service greetd || die "could not enable the greetd service; see the message above."
 }
 
 print_summary() {
 	info ""
-	info "Setup complete."
+	ok "Setup complete."
 	if [[ "$DBUS_LINK_CREATED" -eq 1 ]]; then
-		info "D-Bus was enabled for the first time. The Void handbook notes this may"
-		info "require a reboot, so reboot once after the setup finishes."
+		note "D-Bus was enabled for the first time. The Void handbook notes this may require a reboot, so reboot once after the setup finishes."
 	else
 		info "D-Bus was already enabled; no reboot is needed."
 	fi
 
 	if [[ -n "$OTHER_DM_ENABLED" ]]; then
-		warn "another display manager is already enabled ($OTHER_DM_ENABLED), so LightDM was NOT enabled."
+		warn "another display manager is already enabled ($OTHER_DM_ENABLED), so greetd was NOT enabled."
 		info "To switch: sudo rm $SV_ENABLED_DIR/$OTHER_DM_ENABLED, then run this installer again."
 	else
-		info "At the login screen, choose the MangoWM session."
+		info "At the login screen, type your username and password: MangoWM starts"
+		info "automatically, with a D-Bus session bus."
+		info "If the login screen misbehaves, press Ctrl+Alt+F2, log in there and run:"
+		info "  sudo rm $SV_ENABLED_DIR/greetd"
 	fi
 	info ""
 }
@@ -296,12 +443,14 @@ main() {
 	detect_other_display_manager
 
 	install_packages
-	verify_mango_session
+	resolve_mango_command
+	configure_greetd
 	set_default_browser
 
 	enable_dbus
+	enable_polkit
 	print_summary
-	enable_lightdm
+	enable_greetd
 }
 
 main "$@"
