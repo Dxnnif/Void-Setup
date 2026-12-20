@@ -105,15 +105,15 @@ example, you ran `mango` by hand from a console). Start it with
 | Package | Purpose |
 | --- | --- |
 | `foot` | Terminal emulator |
-| `fuzzel` | Application launcher |
+| `rofi` | Application launcher (the one MangoWM's default configuration expects) |
 | `mesa-dri` | Graphics drivers used by the compositor |
 | `xdg-desktop-portal`, `-gtk`, `-wlr` | File dialogs and screen sharing |
 
 Without a terminal or launcher you would land in an empty session, which is
-why they are included. MangoWM's default launcher is `rofi`, which this script
-does **not** install, so the default launcher keybinding will not work until
-you install `rofi` or point the keybinding to another launcher. Check
-MangoWM's default configuration for the terminal it expects as well.
+why they are included. `rofi` is the launcher MangoWM recognizes by default,
+so its keybinding works out of the box; any other launcher has to be
+configured by hand. Check MangoWM's default configuration for the terminal it
+expects as well.
 
 ## Requirements
 

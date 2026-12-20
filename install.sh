@@ -116,7 +116,7 @@ readonly CORE_PACKAGES=(
 # name does not exist in your repositories it is skipped with a warning.
 readonly EXTRA_PACKAGES=(
 	foot                     # terminal emulator
-	fuzzel                   # application launcher
+	rofi                     # application launcher (the one MangoWM's default config expects)
 	mesa-dri                 # OpenGL/Vulkan drivers needed by the compositor
 	xdg-desktop-portal       # portal framework (file dialogs, screen sharing)
 	xdg-desktop-portal-gtk   # portal backend: file chooser and friends
